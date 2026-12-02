@@ -1,4 +1,4 @@
-# Work Memory Kit
+# Memory Kit
 
 A portable, self-contained markdown memory vault for work. Copy this folder to any
 machine, run one script, and you have a working notes system.
@@ -68,12 +68,12 @@ a batch of writes — or let the machine do it:
 ./install.sh --with-cron --cron-at 06:30 # or whenever suits you
 ```
 
-That adds **one** line to your crontab, marked `# work-memory-kit` so re-running the
+That adds **one** line to your crontab, marked `# memory-kit` so re-running the
 installer replaces it rather than stacking duplicates. Your other crontab entries are
 left alone. What lands in the file:
 
 ```
-15 7 * * * PATH=/usr/local/bin:/usr/bin:/bin "<home>/.local/bin/vault-scan" >> "<home>/.local/state/work-memory-kit/vault-scan.log" 2>&1 # work-memory-kit
+15 7 * * * PATH=/usr/local/bin:/usr/bin:/bin "<home>/.local/bin/vault-scan" >> "<home>/.local/state/memory-kit/vault-scan.log" 2>&1 # memory-kit
 ```
 
 It is a local job against local files. No network calls, nothing listening on a port.
@@ -83,13 +83,13 @@ mode, so look at both:
 
 ```bash
 crontab -l                                          # the entry is there
-tail ~/.local/state/work-memory-kit/vault-scan.log  # and it ran
+tail ~/.local/state/memory-kit/vault-scan.log  # and it ran
 ```
 
 **Stop it:**
 
 ```bash
-crontab -l | grep -v work-memory-kit | crontab -
+crontab -l | grep -v memory-kit | crontab -
 ```
 
 If `crontab` is missing or refuses the entry, the installer says so and prints the line
@@ -143,12 +143,14 @@ question for your employer, not for this installer.
 
 ## Uninstall
 
-Delete the vault folder, `~/.local/bin/vault-scan`, `~/.local/state/work-memory-kit/`
-and `~/.config/work-memory-kit/`. If you scheduled the scan, remove its crontab line
-too:
+Delete the vault folder, `~/.local/bin/vault-scan`, `~/.local/state/memory-kit/`
+and `~/.config/memory-kit/`. If you installed a version from before the rename, also
+check for a `~/.local/state/work-memory-kit/` and `~/.config/work-memory-kit/` left
+behind by it — nothing reads them any more. If you scheduled the scan, remove its
+crontab line too:
 
 ```bash
-crontab -l | grep -v work-memory-kit | crontab -
+crontab -l | grep -v memory-kit | crontab -
 ```
 
 Nothing else is touched.

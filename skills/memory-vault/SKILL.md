@@ -1,8 +1,8 @@
 ---
-name: work-vault-memory
+name: memory-vault
 description: "Use when working with a work memory vault (notes, meetings, projects)."
 version: 1.0.0
-author: Work Memory Kit
+author: Memory Kit
 license: MIT
 platforms: [linux, macos, windows]
 tags: [vault, memory, notes, obsidian, work]
@@ -30,7 +30,9 @@ to read and write it correctly.
 Do not assume a path. Resolve it, in order:
 
 1. `$VAULT` if set
-2. `~/.config/work-memory-kit/vault.env` — written by `install.sh`, contains `VAULT="..."`
+2. `~/.config/memory-kit/vault.env` — written by `install.sh`, contains `VAULT="..."`
+   (a version from before the kit was renamed wrote it to
+   `~/.config/work-memory-kit/vault.env`; `vault-scan` still reads that too)
 3. Ask. A wrong vault path is worse than a question.
 
 ## The layering rule
@@ -91,12 +93,12 @@ vault-scan --dry-run             # print, write nothing
 Run it after a batch of writes, not after every single note.
 
 The vault may also have a scheduled scan (`install.sh --with-cron` writes one crontab
-line marked `# work-memory-kit`, daily at 07:15 unless `--cron-at` said otherwise). If
+line marked `# memory-kit`, daily at 07:15 unless `--cron-at` said otherwise). If
 the index looks stale, check whether that job is running before rebuilding by hand:
 
 ```
 crontab -l
-tail ~/.local/state/work-memory-kit/vault-scan.log
+tail ~/.local/state/memory-kit/vault-scan.log
 ```
 
 Do not add a second scheduled scan — re-running the installer replaces the entry

@@ -114,13 +114,13 @@ jobs:
           export HOME="$RUNNER_TEMP/fakehome"
           rm -f "$FAKE_CRONTAB"                      # nothing scheduled at all yet
           PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron >/dev/null
-          n=$(grep -c 'work-memory-kit' "$FAKE_CRONTAB")
+          n=$(grep -c 'memory-kit' "$FAKE_CRONTAB")
           [ "$n" -eq 1 ] || { echo "expected 1 kit entry on an empty crontab, found $n"; exit 1; }
           grep -q 'vault-scan' "$FAKE_CRONTAB" || { echo "entry does not call vault-scan"; exit 1; }
           # now with an entry of the user's own already in the file
           printf '0 3 * * * /usr/bin/backup.sh\n' >> "$FAKE_CRONTAB"
           PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron >/dev/null
-          n=$(grep -c 'work-memory-kit' "$FAKE_CRONTAB")
+          n=$(grep -c 'memory-kit' "$FAKE_CRONTAB")
           [ "$n" -eq 1 ] || { echo "expected 1 kit entry, found $n"; exit 1; }
           grep -q '^0 3 \* \* \* /usr/bin/backup.sh$' "$FAKE_CRONTAB" \
             || { echo "installer clobbered a foreign crontab entry"; exit 1; }
@@ -130,10 +130,10 @@ jobs:
         run: |
           export HOME="$RUNNER_TEMP/fakehome"
           PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron >/dev/null
-          n=$(grep -c 'work-memory-kit' "$FAKE_CRONTAB")
+          n=$(grep -c 'memory-kit' "$FAKE_CRONTAB")
           [ "$n" -eq 1 ] || { echo "re-run duplicated the entry ($n)"; exit 1; }
           PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron --cron-at 06:30 >/dev/null
-          n=$(grep -c 'work-memory-kit' "$FAKE_CRONTAB")
+          n=$(grep -c 'memory-kit' "$FAKE_CRONTAB")
           [ "$n" -eq 1 ] || { echo "rescheduling duplicated the entry ($n)"; exit 1; }
           grep -q '^30 6 \* \* \*' "$FAKE_CRONTAB" || { echo "--cron-at did not take effect"; exit 1; }
           echo "cron idempotency OK"
@@ -164,12 +164,12 @@ jobs:
         run: |
           export HOME="$RUNNER_TEMP/fakehome"
           # take the command field (everything after the five schedule fields)
-          cmd=$(grep 'work-memory-kit' "$FAKE_CRONTAB" | sed 's/^\([^ ]* \)\{5\}//')
+          cmd=$(grep 'memory-kit' "$FAKE_CRONTAB" | sed 's/^\([^ ]* \)\{5\}//')
           [ -n "$cmd" ] || { echo "could not read a command out of the crontab entry"; exit 1; }
-          rm -f "$HOME/.local/state/work-memory-kit/vault-scan.log"
+          rm -f "$HOME/.local/state/memory-kit/vault-scan.log"
           # cron runs the command via /bin/sh with a bare PATH and HOME set
           env -i HOME="$HOME" /bin/sh -c "$cmd"
-          log="$HOME/.local/state/work-memory-kit/vault-scan.log"
+          log="$HOME/.local/state/memory-kit/vault-scan.log"
           [ -s "$log" ] || { echo "the scheduled command produced no log"; exit 1; }
           grep -q "index:" "$log" || { echo "the scan did not report an index"; cat "$log"; exit 1; }
           echo "scheduled command OK"
@@ -223,6 +223,21 @@ jobs:
           diff -q "$RUNNER_TEMP/cron.before" "$FAKE_CRONTAB" >/dev/null \
             || { echo "the refused run still modified the crontab file"; exit 1; }
           echo "refusal path OK"
+
+      - name: An entry left under the old kit name is replaced, not stacked
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          # the pre-rename marker, sitting next to an entry of the user's own
+          printf '0 3 * * * /usr/bin/backup.sh\n0 4 * * * /usr/bin/old-scan.sh # work-memory-kit\n' > "$FAKE_CRONTAB"
+          PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron >/dev/null
+          n=$(grep -c '# memory-kit' "$FAKE_CRONTAB")
+          [ "$n" -eq 1 ] || { echo "expected 1 kit entry, found $n"; exit 1; }
+          if grep -q 'work-memory-kit' "$FAKE_CRONTAB"; then
+            echo "the entry from the old kit name was left behind"; exit 1
+          fi
+          grep -q '^0 3 \* \* \* /usr/bin/backup.sh$' "$FAKE_CRONTAB" \
+            || { echo "an unrelated entry was removed along with it"; exit 1; }
+          echo "legacy marker OK"
 
       - name: An existing ~/work-vault is reused, not shadowed
         run: |

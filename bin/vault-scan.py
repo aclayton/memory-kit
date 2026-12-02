@@ -5,7 +5,7 @@ vault-scan — build memory-index.md for a markdown vault.
 Resolves the vault path in this order:
     1. --vault PATH
     2. $VAULT
-    3. ~/.config/work-memory-kit/vault.env   (written by install.sh)
+    3. ~/.config/memory-kit/vault.env   (written by install.sh)
     4. ./vault
 
 Usage:
@@ -26,7 +26,10 @@ SKIP_DIRS = {".obsidian", ".git", ".trash", ".stfolder", "processed", "node_modu
 SKIP_FILES = {"memory-index.md"}
 INDEX_NAME = "memory-index.md"
 
-CONFIG = Path.home() / ".config" / "work-memory-kit" / "vault.env"
+CONFIG = Path.home() / ".config" / "memory-kit" / "vault.env"
+# the kit was renamed; keep reading where the old name put it so an upgrade does not
+# lose a recorded vault path
+LEGACY_CONFIG = Path.home() / ".config" / "work-memory-kit" / "vault.env"
 
 
 def resolve_vault(cli: str | None) -> Path:
@@ -34,8 +37,10 @@ def resolve_vault(cli: str | None) -> Path:
         return Path(os.path.expanduser(cli))
     if os.environ.get("VAULT"):
         return Path(os.path.expanduser(os.environ["VAULT"]))
-    if CONFIG.exists():
-        for line in CONFIG.read_text().splitlines():
+    for cfg in (CONFIG, LEGACY_CONFIG):
+        if not cfg.exists():
+            continue
+        for line in cfg.read_text().splitlines():
             m = re.match(r'\s*VAULT\s*=\s*"?([^"]+)"?\s*$', line)
             if m:
                 return Path(os.path.expanduser(m.group(1)))

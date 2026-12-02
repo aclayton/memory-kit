@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Work Memory Kit — installer
+# Memory Kit — installer
 #
 # Creates a self-contained markdown memory vault (Obsidian-compatible) on any
 # machine. The vault is plain files: it works with Obsidian, any editor, or
@@ -14,7 +14,7 @@
 #
 set -euo pipefail
 
-VERSION="1.1.0"
+VERSION="1.2.0"
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 VAULT="${HOME}/vault"
@@ -26,7 +26,8 @@ CRON_AT="07:15"
 CRON_AT_SET=0
 DRY=0
 CRON_INSTALLED=0
-CRON_MARK="# work-memory-kit"
+CRON_MARK="# memory-kit"
+CRON_MARK_LEGACY="# work-memory-kit"   # written by versions before the kit was renamed
 
 c_bold=""; c_dim=""; c_ok=""; c_warn=""; c_off=""
 if [ -t 1 ]; then
@@ -35,7 +36,7 @@ fi
 
 usage() {
   cat <<EOF
-${c_bold}Work Memory Kit ${VERSION}${c_off}
+${c_bold}Memory Kit ${VERSION}${c_off}
 
 Creates a portable markdown memory vault for work.
 
@@ -132,7 +133,7 @@ esac
 if grep -qi microsoft /proc/version 2>/dev/null; then PLATFORM="wsl"; fi
 
 echo
-echo "${c_bold}Work Memory Kit ${VERSION}${c_off}"
+echo "${c_bold}Memory Kit ${VERSION}${c_off}"
 echo "${c_dim}platform: ${PLATFORM}   vault: ${VAULT}${c_off}"
 echo
 
@@ -219,7 +220,7 @@ if [ -d "$KIT_DIR/bin" ]; then
     printf '  %s+ installed%s %s\n' "$c_ok" "$c_off" "$dst"
   fi
   # remember the vault path so the scanner needs no arguments
-  cfg="$HOME/.config/work-memory-kit"
+  cfg="$HOME/.config/memory-kit"
   if [ "$DRY" -eq 1 ]; then
     printf '  %s[dry-run]%s would write %s/vault.env\n' "$c_dim" "$c_off" "$cfg"
   else
@@ -239,7 +240,7 @@ if [ "$WITH_CRON" -eq 0 ]; then
 elif [ ! -e "$BIN_DIR/vault-scan" ] && [ "$DRY" -eq 0 ]; then
   printf '  %s! the scanner is not installed — nothing to schedule%s\n' "$c_warn" "$c_off"
 else
-  LOG_DIR="$HOME/.local/state/work-memory-kit"
+  LOG_DIR="$HOME/.local/state/memory-kit"
   SCAN_LOG="$LOG_DIR/vault-scan.log"
   # cron runs with a bare PATH; name the interpreters we depend on explicitly.
   CRON_LINE="${CRON_MIN} ${CRON_HOUR} * * * PATH=/usr/local/bin:/usr/bin:/bin \"${BIN_DIR}/vault-scan\" >> \"${SCAN_LOG}\" 2>&1 ${CRON_MARK}"
@@ -257,7 +258,8 @@ else
     run mkdir -p "$LOG_DIR"
     tmp="$(mktemp)"
     # keep every other entry the user has, drop any previous line from this kit
-    crontab -l 2>/dev/null | grep -v -F "$CRON_MARK" > "$tmp" || true
+    # drop this kit's line under its current name, and any left under the old one
+    crontab -l 2>/dev/null | grep -v -F "$CRON_MARK" | grep -v -F "$CRON_MARK_LEGACY" > "$tmp" || true
     printf '%s\n' "$CRON_LINE" >> "$tmp"
     if crontab "$tmp" 2>/dev/null; then
       CRON_INSTALLED=1
@@ -280,12 +282,12 @@ echo "${c_bold}6. Hermes skill (optional)${c_off}"
 HERMES_SKILLS="${HERMES_SKILLS_DIR:-$HOME/.hermes/skills}"
 if [ "$WITH_SKILL" -eq 1 ]; then
   if [ -d "$HOME/.hermes" ]; then
-    dst="$HERMES_SKILLS/note-taking/work-vault-memory"
+    dst="$HERMES_SKILLS/note-taking/memory-vault"
     if [ -e "$dst" ]; then
       printf '  %s= exists%s  %s\n' "$c_dim" "$c_off" "$dst"
     else
       run mkdir -p "$dst"
-      run cp "$KIT_DIR/skills/work-vault-memory/SKILL.md" "$dst/SKILL.md"
+      run cp "$KIT_DIR/skills/memory-vault/SKILL.md" "$dst/SKILL.md"
       printf '  %s+ installed%s %s\n' "$c_ok" "$c_off" "$dst"
     fi
   else
@@ -309,7 +311,7 @@ echo "    3. Build the index:             ${c_dim}vault-scan${c_off}"
 echo "    4. Daily note:                  ${c_dim}cp Templates/daily-note.md Daily/\$(date +%F).md${c_off}"
 if [ "$CRON_INSTALLED" -eq 1 ]; then
   echo "    5. The index now refreshes itself at ${CRON_AT}:  ${c_dim}crontab -l${c_off}"
-  echo "       To stop it:  ${c_dim}crontab -l | grep -v work-memory-kit | crontab -${c_off}"
+  echo "       To stop it:  ${c_dim}crontab -l | grep -v memory-kit | crontab -${c_off}"
 fi
 echo
 echo "  ${c_dim}The vault is plain markdown. Nothing here phones home, and nothing"
