@@ -109,16 +109,21 @@ jobs:
           echo "FAKE_CRONTAB=$RUNNER_TEMP/crontab.txt" >> "$GITHUB_ENV"
           echo "SHIM=$SHIM" >> "$GITHUB_ENV"
 
-      - name: --with-cron adds exactly one entry and keeps foreign entries
+      - name: --with-cron on an empty crontab, then alongside foreign entries
         run: |
           export HOME="$RUNNER_TEMP/fakehome"
-          printf '0 3 * * * /usr/bin/backup.sh\n' > "$FAKE_CRONTAB"
+          rm -f "$FAKE_CRONTAB"                      # nothing scheduled at all yet
+          PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron >/dev/null
+          n=$(grep -c 'work-memory-kit' "$FAKE_CRONTAB")
+          [ "$n" -eq 1 ] || { echo "expected 1 kit entry on an empty crontab, found $n"; exit 1; }
+          grep -q 'vault-scan' "$FAKE_CRONTAB" || { echo "entry does not call vault-scan"; exit 1; }
+          # now with an entry of the user's own already in the file
+          printf '0 3 * * * /usr/bin/backup.sh\n' >> "$FAKE_CRONTAB"
           PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron >/dev/null
           n=$(grep -c 'work-memory-kit' "$FAKE_CRONTAB")
           [ "$n" -eq 1 ] || { echo "expected 1 kit entry, found $n"; exit 1; }
           grep -q '^0 3 \* \* \* /usr/bin/backup.sh$' "$FAKE_CRONTAB" \
             || { echo "installer clobbered a foreign crontab entry"; exit 1; }
-          grep -q 'vault-scan' "$FAKE_CRONTAB" || { echo "entry does not call vault-scan"; exit 1; }
           echo "cron install OK"
 
       - name: Re-running --with-cron must not duplicate, and must honour --cron-at
@@ -173,15 +178,51 @@ jobs:
         run: |
           H="$RUNNER_TEMP/nocron"
           mkdir -p "$H"
-          env -i HOME="$H" PATH="/usr/bin:/bin" bash ./install.sh \
+          # The runner images DO ship crontab(1), so "no crontab" has to be arranged
+          # rather than assumed: a PATH holding exactly what the installer needs and
+          # nothing else. An earlier version of this step assumed it and passed on a
+          # developer machine while failing here.
+          BIN="$RUNNER_TEMP/minbin"
+          mkdir -p "$BIN"
+          for c in bash sh mkdir cp chmod sed date uname grep dirname basename rm mktemp; do
+            p="$(command -v "$c")" && ln -sf "$p" "$BIN/$c"
+          done
+          [ -e "$BIN/crontab" ] && { echo "the minimal PATH still has crontab"; exit 1; }
+          env -i HOME="$H" PATH="$BIN" bash ./install.sh \
             --vault "$H/vault" --owner "CI" --with-cron > "$RUNNER_TEMP/nocron.log" 2>&1 \
             || { echo "--with-cron failed on a machine without crontab"; exit 1; }
           grep -q "no crontab command" "$RUNNER_TEMP/nocron.log" \
-            || { echo "degradation was not explained"; exit 1; }
+            || { echo "degradation was not explained"; cat "$RUNNER_TEMP/nocron.log"; exit 1; }
           grep -q "vault-scan" "$RUNNER_TEMP/nocron.log" \
             || { echo "the manual crontab line was not printed"; exit 1; }
           [ -f "$H/vault/memory-index.md" ] || { echo "the vault was not created"; exit 1; }
           echo "degradation OK"
+
+      - name: A crontab that refuses the entry must not fail the install
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          FAILSHIM="$RUNNER_TEMP/failshim"
+          mkdir -p "$FAILSHIM"
+          cat > "$FAILSHIM/crontab" <<'SH'
+          #!/bin/sh
+          # lists fine, refuses every install — a locked-down host
+          case "${1:-}" in
+            -l) [ -f "$FAKE_CRONTAB" ] && cat "$FAKE_CRONTAB" || exit 1 ;;
+            *)  echo "crontab: permission denied" >&2; exit 1 ;;
+          esac
+          SH
+          chmod +x "$FAILSHIM/crontab"
+          cp "$FAKE_CRONTAB" "$RUNNER_TEMP/cron.before"
+          PATH="$FAILSHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron \
+            > "$RUNNER_TEMP/refused.log" 2>&1 \
+            || { echo "a refused crontab entry failed the whole install"; exit 1; }
+          grep -q "refused the entry" "$RUNNER_TEMP/refused.log" \
+            || { echo "the refusal was not reported"; cat "$RUNNER_TEMP/refused.log"; exit 1; }
+          grep -q "vault-scan" "$RUNNER_TEMP/refused.log" \
+            || { echo "the manual crontab line was not printed"; exit 1; }
+          diff -q "$RUNNER_TEMP/cron.before" "$FAKE_CRONTAB" >/dev/null \
+            || { echo "the refused run still modified the crontab file"; exit 1; }
+          echo "refusal path OK"
 
       - name: An existing ~/work-vault is reused, not shadowed
         run: |
