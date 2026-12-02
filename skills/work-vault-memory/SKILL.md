@@ -90,6 +90,18 @@ vault-scan --dry-run             # print, write nothing
 
 Run it after a batch of writes, not after every single note.
 
+The vault may also have a scheduled scan (`install.sh --with-cron` writes one crontab
+line marked `# work-memory-kit`, daily at 07:15 unless `--cron-at` said otherwise). If
+the index looks stale, check whether that job is running before rebuilding by hand:
+
+```
+crontab -l
+tail ~/.local/state/work-memory-kit/vault-scan.log
+```
+
+Do not add a second scheduled scan — re-running the installer replaces the entry
+rather than adding one, but a hand-written crontab line from somewhere else will not.
+
 ## Boundaries — check these before writing
 
 `Memory/work-context.md` carries a **Boundaries** section stating what must not

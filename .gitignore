@@ -14,4 +14,5 @@ Thumbs.db
 .vscode/
 
 # the vault itself — this repo ships a template, not a vault
+vault/
 work-vault/

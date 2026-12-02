@@ -12,11 +12,12 @@ with Obsidian, any editor, or nothing at all. The AI-assistant layer is optional
 ./install.sh
 ```
 
-That creates `~/work-vault` with the folder structure, templates, and seed notes,
+That creates `~/vault` with the folder structure, templates, and seed notes,
 and installs a `vault-scan` command that builds the index.
 
 ```bash
-./install.sh --vault ~/Documents/work-vault --owner "Your Name"
+./install.sh --vault ~/Documents/vault --owner "Your Name"
+./install.sh --with-cron --cron-at 06:30   # also refresh the index daily
 ./install.sh --with-hermes-skill      # also install the optional Hermes skill
 ./install.sh --dry-run                # show what it would do
 ```
@@ -27,10 +28,14 @@ already been using.
 
 Requires `bash` and `python3`. Works on Linux, macOS and WSL.
 
+If you installed an earlier version of this kit, your vault is at `~/work-vault`.
+Re-running the installer keeps using it rather than starting a second one — move the
+folder and pass `--vault` if you would rather have it at `~/vault`.
+
 ## What you get
 
 ```
-~/work-vault/
+~/vault/
 ├── Inbox/        raw capture, unfiled
 ├── Daily/        one note per day
 ├── Meetings/     one note per meeting
@@ -53,6 +58,58 @@ counts and every open action item in one place. The value is not in capturing
 things; it is in being able to find them again, which is why the index is generated
 rather than maintained by hand.
 
+## Keep the index fresh
+
+A generated index is only as current as the last scan. Run `vault-scan` by hand after
+a batch of writes — or let the machine do it:
+
+```bash
+./install.sh --with-cron                 # scan daily at 07:15
+./install.sh --with-cron --cron-at 06:30 # or whenever suits you
+```
+
+That adds **one** line to your crontab, marked `# work-memory-kit` so re-running the
+installer replaces it rather than stacking duplicates. Your other crontab entries are
+left alone. What lands in the file:
+
+```
+15 7 * * * PATH=/usr/local/bin:/usr/bin:/bin "<home>/.local/bin/vault-scan" >> "<home>/.local/state/work-memory-kit/vault-scan.log" 2>&1 # work-memory-kit
+```
+
+It is a local job against local files. No network calls, nothing listening on a port.
+
+**Check that it worked** — a scheduled job that fails quietly is the normal failure
+mode, so look at both:
+
+```bash
+crontab -l                                          # the entry is there
+tail ~/.local/state/work-memory-kit/vault-scan.log  # and it ran
+```
+
+**Stop it:**
+
+```bash
+crontab -l | grep -v work-memory-kit | crontab -
+```
+
+If `crontab` is missing or refuses the entry, the installer says so and prints the line
+for you to hand to whatever scheduler you do have — it does not fail the install, and
+the vault is still complete. Three things worth knowing:
+
+- **macOS:** `cron` cannot read `~/Documents`, `~/Desktop` or `~/Downloads` unless it has
+  Full Disk Access (System Settings → Privacy & Security → Full Disk Access). Either
+  grant it, or keep the vault outside those folders — the default `~/vault` is fine.
+- **WSL:** cron does not run until you start it (`sudo service cron start`), and it needs
+  enabling to survive a restart.
+- **Managed work machines** often disable user cron entirely. Then run `vault-scan`
+  yourself; the index does not care who built it.
+
+Prefer systemd? The installer only writes crontab, but a user timer is equivalent:
+`~/.config/systemd/user/vault-scan.service` with `ExecStart=%h/.local/bin/vault-scan`
+and a matching `.timer` with `OnCalendar=*-*-* 07:15:00`, then
+`systemctl --user enable --now vault-scan.timer`. A user timer only fires while you are
+logged in unless you enable lingering.
+
 ## Attaching an assistant
 
 If you point an AI assistant at this vault, the useful instruction is one sentence:
@@ -70,6 +127,8 @@ hypothetical — a path in one such pointer was already wrong before it was caug
 - **No sync.** Point Syncthing, iCloud, Dropbox, git or nothing at it. Your call, and
   your responsibility for what lands where.
 - **No telemetry, no network calls.** Nothing here talks to anything.
+- **No service.** `--with-cron` writes one line into the scheduler your machine already
+  has; it installs no daemon and starts nothing that stays resident.
 - **No personal data.** The templates carry placeholders. Nothing in this kit knows
   who you are until you fill in `Memory/about-me.md`.
 - **No shared state.** This vault is independent of every other vault. Installing it
@@ -84,5 +143,12 @@ question for your employer, not for this installer.
 
 ## Uninstall
 
-Delete the vault folder, `~/.local/bin/vault-scan`, and
-`~/.config/work-memory-kit/`. Nothing else is touched.
+Delete the vault folder, `~/.local/bin/vault-scan`, `~/.local/state/work-memory-kit/`
+and `~/.config/work-memory-kit/`. If you scheduled the scan, remove its crontab line
+too:
+
+```bash
+crontab -l | grep -v work-memory-kit | crontab -
+```
+
+Nothing else is touched.

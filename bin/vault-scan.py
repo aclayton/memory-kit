@@ -6,11 +6,11 @@ Resolves the vault path in this order:
     1. --vault PATH
     2. $VAULT
     3. ~/.config/work-memory-kit/vault.env   (written by install.sh)
-    4. ./work-vault
+    4. ./vault
 
 Usage:
     vault-scan
-    vault-scan --vault ~/Documents/work-vault
+    vault-scan --vault ~/Documents/vault
     VAULT=/tmp/v vault-scan
 """
 from __future__ import annotations
@@ -39,7 +39,7 @@ def resolve_vault(cli: str | None) -> Path:
             m = re.match(r'\s*VAULT\s*=\s*"?([^"]+)"?\s*$', line)
             if m:
                 return Path(os.path.expanduser(m.group(1)))
-    return Path.cwd() / "work-vault"
+    return Path.cwd() / "vault"
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:

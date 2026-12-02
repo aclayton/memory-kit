@@ -23,11 +23,11 @@ jobs:
           export HOME="$RUNNER_TEMP/fakehome"
           mkdir -p "$HOME"
           chmod +x install.sh bin/vault-scan.py
-          ./install.sh --vault "$HOME/work-vault" --owner "CI"
+          ./install.sh --owner "CI"
 
       - name: Assert the vault structure exists
         run: |
-          V="$RUNNER_TEMP/fakehome/work-vault"
+          V="$RUNNER_TEMP/fakehome/vault"
           for d in Inbox Daily Meetings Projects People Reference Memory Templates Archive; do
             [ -d "$V/$d" ] || { echo "missing folder: $d"; exit 1; }
           done
@@ -39,14 +39,14 @@ jobs:
 
       - name: --owner must reach the profile note
         run: |
-          grep -q "CI" "$RUNNER_TEMP/fakehome/work-vault/Memory/about-me.md" \
+          grep -q "CI" "$RUNNER_TEMP/fakehome/vault/Memory/about-me.md" \
             || { echo "--owner did not substitute"; exit 1; }
           echo "owner substitution OK"
 
       - name: Re-run must be idempotent and must not overwrite
         run: |
           export HOME="$RUNNER_TEMP/fakehome"
-          V="$HOME/work-vault"
+          V="$HOME/vault"
           # write a note the installer must leave alone
           printf -- '---\ndate: 2020-01-01\ntype: daily\ntags: [daily]\n---\n\n# mine\n' > "$V/Daily/2020-01-01.md"
           echo "SENTINEL" >> "$V/Memory/about-me.md"
@@ -58,7 +58,7 @@ jobs:
       - name: Scanner builds an index from real notes
         run: |
           export HOME="$RUNNER_TEMP/fakehome"
-          V="$HOME/work-vault"
+          V="$HOME/vault"
           cat > "$V/Meetings/2026-01-01-test.md" <<'EOF'
           ---
           date: 2026-01-01
@@ -86,6 +86,118 @@ jobs:
             echo "scanner exited 0 on a missing vault"; exit 1
           fi
           echo "error path OK"
+
+      # --- optional cron install -------------------------------------------------
+      # crontab(1) is not guaranteed on a runner, so these steps put a shim on PATH
+      # and assert against a file. That also keeps them hermetic: no real crontab
+      # is ever read or written by the test suite.
+
+      - name: Set up a crontab shim
+        run: |
+          SHIM="$RUNNER_TEMP/shim"
+          mkdir -p "$SHIM"
+          cat > "$SHIM/crontab" <<'SH'
+          #!/bin/sh
+          # stand-in for crontab(1): -l lists, "-" or a FILE argument installs
+          case "${1:-}" in
+            -l) [ -f "$FAKE_CRONTAB" ] && cat "$FAKE_CRONTAB" || exit 1 ;;
+            -)  cat > "$FAKE_CRONTAB" ;;
+            *)  [ -f "$1" ] || exit 1; cat "$1" > "$FAKE_CRONTAB" ;;
+          esac
+          SH
+          chmod +x "$SHIM/crontab"
+          echo "FAKE_CRONTAB=$RUNNER_TEMP/crontab.txt" >> "$GITHUB_ENV"
+          echo "SHIM=$SHIM" >> "$GITHUB_ENV"
+
+      - name: --with-cron adds exactly one entry and keeps foreign entries
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          printf '0 3 * * * /usr/bin/backup.sh\n' > "$FAKE_CRONTAB"
+          PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron >/dev/null
+          n=$(grep -c 'work-memory-kit' "$FAKE_CRONTAB")
+          [ "$n" -eq 1 ] || { echo "expected 1 kit entry, found $n"; exit 1; }
+          grep -q '^0 3 \* \* \* /usr/bin/backup.sh$' "$FAKE_CRONTAB" \
+            || { echo "installer clobbered a foreign crontab entry"; exit 1; }
+          grep -q 'vault-scan' "$FAKE_CRONTAB" || { echo "entry does not call vault-scan"; exit 1; }
+          echo "cron install OK"
+
+      - name: Re-running --with-cron must not duplicate, and must honour --cron-at
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron >/dev/null
+          n=$(grep -c 'work-memory-kit' "$FAKE_CRONTAB")
+          [ "$n" -eq 1 ] || { echo "re-run duplicated the entry ($n)"; exit 1; }
+          PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron --cron-at 06:30 >/dev/null
+          n=$(grep -c 'work-memory-kit' "$FAKE_CRONTAB")
+          [ "$n" -eq 1 ] || { echo "rescheduling duplicated the entry ($n)"; exit 1; }
+          grep -q '^30 6 \* \* \*' "$FAKE_CRONTAB" || { echo "--cron-at did not take effect"; exit 1; }
+          echo "cron idempotency OK"
+
+      - name: --dry-run --with-cron must not touch the crontab
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          cp "$FAKE_CRONTAB" "$RUNNER_TEMP/before.txt"
+          PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" \
+            --with-cron --cron-at 05:00 --dry-run >/dev/null
+          diff -q "$RUNNER_TEMP/before.txt" "$FAKE_CRONTAB" >/dev/null \
+            || { echo "a dry run wrote to the crontab"; exit 1; }
+          echo "dry-run OK"
+
+      - name: A bad --cron-at must be rejected
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          for t in "7:15" "25:00" "07:70" "abc"; do
+            if PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --with-cron --cron-at "$t" >/dev/null 2>&1; then
+              echo "accepted a bad time: $t"; exit 1
+            fi
+          done
+          PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --with-cron --cron-at 07:15 >/dev/null 2>&1 \
+            || { echo "rejected a valid time: 07:15"; exit 1; }
+          echo "cron time validation OK"
+
+      - name: The scheduled command must actually run
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          # take the command field (everything after the five schedule fields)
+          cmd=$(grep 'work-memory-kit' "$FAKE_CRONTAB" | sed 's/^\([^ ]* \)\{5\}//')
+          [ -n "$cmd" ] || { echo "could not read a command out of the crontab entry"; exit 1; }
+          rm -f "$HOME/.local/state/work-memory-kit/vault-scan.log"
+          # cron runs the command via /bin/sh with a bare PATH and HOME set
+          env -i HOME="$HOME" /bin/sh -c "$cmd"
+          log="$HOME/.local/state/work-memory-kit/vault-scan.log"
+          [ -s "$log" ] || { echo "the scheduled command produced no log"; exit 1; }
+          grep -q "index:" "$log" || { echo "the scan did not report an index"; cat "$log"; exit 1; }
+          echo "scheduled command OK"
+
+      - name: Without crontab, --with-cron must degrade instead of failing
+        run: |
+          H="$RUNNER_TEMP/nocron"
+          mkdir -p "$H"
+          env -i HOME="$H" PATH="/usr/bin:/bin" bash ./install.sh \
+            --vault "$H/vault" --owner "CI" --with-cron > "$RUNNER_TEMP/nocron.log" 2>&1 \
+            || { echo "--with-cron failed on a machine without crontab"; exit 1; }
+          grep -q "no crontab command" "$RUNNER_TEMP/nocron.log" \
+            || { echo "degradation was not explained"; exit 1; }
+          grep -q "vault-scan" "$RUNNER_TEMP/nocron.log" \
+            || { echo "the manual crontab line was not printed"; exit 1; }
+          [ -f "$H/vault/memory-index.md" ] || { echo "the vault was not created"; exit 1; }
+          echo "degradation OK"
+
+      - name: An existing ~/work-vault is reused, not shadowed
+        run: |
+          H="$RUNNER_TEMP/legacyhome"
+          mkdir -p "$H/work-vault/Memory"
+          echo "OLD" > "$H/work-vault/Memory/about-me.md"
+          env -i HOME="$H" PATH="/usr/bin:/bin" bash ./install.sh --owner "CI" \
+            > "$RUNNER_TEMP/legacy.log" 2>&1 \
+            || { echo "installer failed on a legacy layout"; exit 1; }
+          grep -q "OLD" "$H/work-vault/Memory/about-me.md" \
+            || { echo "the existing note was overwritten or lost"; exit 1; }
+          [ ! -d "$H/vault" ] \
+            || { echo "installer created a second vault next to the existing one"; exit 1; }
+          grep -q "earlier version" "$RUNNER_TEMP/legacy.log" \
+            || { echo "reusing the old location was not explained"; exit 1; }
+          echo "legacy default OK"
 
       - name: No personal paths baked into the kit
         run: |
