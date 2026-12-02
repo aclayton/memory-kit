@@ -1,0 +1,17 @@
+# installer/test artifacts
+.install-test/
+*.tmp
+
+# python
+__pycache__/
+*.py[cod]
+
+# editors / OS
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# the vault itself — this repo ships a template, not a vault
+work-vault/

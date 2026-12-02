@@ -1,0 +1,95 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  install:
+    name: installer works, and re-runs clean
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Syntax check
+        run: |
+          bash -n install.sh
+          python3 -m py_compile bin/vault-scan.py
+
+      - name: Install into an isolated HOME
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          mkdir -p "$HOME"
+          chmod +x install.sh bin/vault-scan.py
+          ./install.sh --vault "$HOME/work-vault" --owner "CI"
+
+      - name: Assert the vault structure exists
+        run: |
+          V="$RUNNER_TEMP/fakehome/work-vault"
+          for d in Inbox Daily Meetings Projects People Reference Memory Templates Archive; do
+            [ -d "$V/$d" ] || { echo "missing folder: $d"; exit 1; }
+          done
+          for f in README.md memory-index.md Memory/about-me.md Memory/work-context.md; do
+            [ -f "$V/$f" ] || { echo "missing file: $f"; exit 1; }
+          done
+          ls "$V/Templates"/*.md >/dev/null || { echo "no templates"; exit 1; }
+          echo "structure OK"
+
+      - name: --owner must reach the profile note
+        run: |
+          grep -q "CI" "$RUNNER_TEMP/fakehome/work-vault/Memory/about-me.md" \
+            || { echo "--owner did not substitute"; exit 1; }
+          echo "owner substitution OK"
+
+      - name: Re-run must be idempotent and must not overwrite
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          V="$HOME/work-vault"
+          # write a note the installer must leave alone
+          printf -- '---\ndate: 2020-01-01\ntype: daily\ntags: [daily]\n---\n\n# mine\n' > "$V/Daily/2020-01-01.md"
+          echo "SENTINEL" >> "$V/Memory/about-me.md"
+          ./install.sh --vault "$V" --owner "CI" > "$RUNNER_TEMP/rerun.log" 2>&1
+          grep -q "SENTINEL" "$V/Memory/about-me.md" || { echo "installer clobbered an existing note"; exit 1; }
+          [ -f "$V/Daily/2020-01-01.md" ] || { echo "installer deleted an existing note"; exit 1; }
+          echo "idempotent OK"
+
+      - name: Scanner builds an index from real notes
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          V="$HOME/work-vault"
+          cat > "$V/Meetings/2026-01-01-test.md" <<'EOF'
+          ---
+          date: 2026-01-01
+          type: meeting
+          tags: [meeting, ci]
+          ---
+
+          # Test meeting
+
+          ## Action Items
+
+          - [ ] an action item
+          EOF
+          "$HOME/.local/bin/vault-scan"
+          I="$V/memory-index.md"
+          grep -q "an action item" "$I"      || { echo "action item not indexed"; exit 1; }
+          grep -q "Meetings/2026-01-01-test" "$I" || { echo "wikilink path not indexed"; exit 1; }
+          grep -q "ci" "$I"                  || { echo "tag not indexed"; exit 1; }
+          echo "scanner OK"
+
+      - name: A missing vault must fail loudly
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          if "$HOME/.local/bin/vault-scan" --vault /nonexistent >/dev/null 2>&1; then
+            echo "scanner exited 0 on a missing vault"; exit 1
+          fi
+          echo "error path OK"
+
+      - name: No personal paths baked into the kit
+        run: |
+          if grep -rn --exclude-dir=.git -E '/home/[a-z]+/|/Users/[a-z]+/' . ; then
+            echo "a hardcoded home path leaked into the kit"; exit 1
+          fi
+          echo "no hardcoded paths OK"
