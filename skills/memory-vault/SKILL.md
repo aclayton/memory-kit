@@ -42,17 +42,41 @@ Read it before answering anything about the user's role, team, or context:
 
 - `Memory/about-me.md` — who they are, what they actually do, standing preferences
 - `Memory/work-context.md` — company, systems, people, cadence, terminology, boundaries
+- `Memory/canonical-facts.md` — **the authority file**: the value of every named fact,
+  each with a source and a date
 
 Everything else in the vault is detail. If `Memory/` and your own memory disagree,
 **the vault wins** — and say so, because the user needs to know which one they're
 being told.
 
+### When notes disagree with each other
+
+`Memory/canonical-facts.md` outranks every other note, including the rest of
+`Memory/`. When you find a note contradicting it, **fix the note** — or, if the note
+is actually right, fix the canonical file. Never leave both standing: a contradiction
+left in place means the next reader picks one at random and is wrong half the time.
+
+Add new facts to the canonical file **first**, with a source and a date, and link to
+it from elsewhere rather than restating it. Facts that turn out to be false are
+**retired, not deleted** — move them to its `## Retracted` section and add their
+distinctive term to the `retracted_terms:` frontmatter, which the scanner greps for.
+A deleted fact gets re-learned; a retracted one is warned against.
+
+
 ## Reading
 
 1. `memory-index.md` at the vault root is the entry point. It is generated — read
    it, never edit it.
-2. It carries recent notes, tag counts, open action items, and a per-folder listing.
-3. Go to the specific note from there rather than listing directories.
+2. Each entry carries **what the note asserts** (its `summary:`, or the first
+   substantive prose line), plus recent notes, tag counts, open action items and a
+   per-folder listing. You can judge relevance without opening the note.
+3. **Read `## ⚠ Needs attention` first.** It lists notes asserting a *retracted* term,
+   superseded notes that live notes still link to, and notes whose meaning line could
+   not be derived. A parse failure there is not an empty note.
+4. Machine-written logs are counted per folder rather than listed — they are not
+   knowledge. Do not treat their absence from the listing as their absence from the
+   vault.
+5. Go to the specific note from there rather than listing directories.
 
 Search across notes with a plain content search, not by guessing filenames.
 
@@ -67,7 +91,25 @@ Search across notes with a plain content search, not by guessing filenames.
   Move finished work to `Archive/` rather than deleting it.
 - **Date everything.** Undated notes are undateable later.
 - **Link by file path**, not by title. A title is not a filename, so a
-  title-targeted wikilink never resolves.
+  title-targeted wikilink never resolves. When a link would resolve only through a
+  note's *title*, add an `aliases:` entry to the target — **never rename the file**,
+  because cron jobs and sync scripts write notes by name and a rename breaks the
+  writer silently.
+- **Write a `summary:`.** It becomes the note's line in the index, and it is the only
+  part most readers will ever see. Without one the scanner derives a line from your
+  first substantive prose, which is usually worse than what you would have written.
+- **Set `standing:` deliberately; never touch `status:`.** `standing:`
+  (`current`/`generated`/`superseded`/`historical`) is read by the tooling.
+  `status:` is free-text human prose about where the document is and is load-bearing
+  — overloading it destroys information. Two axes, two fields.
+- **Before calling a note a duplicate or superseded, gather the evidence and state
+  it.** Say what you compared and how similar they are; the same date and a similar
+  filename are not evidence. A review that claims duplication without comparing has
+  no way to be wrong, which makes it worthless.
+- **Never delete without archiving first — the vault is usually not git-tracked, so
+  a deletion is permanent.** `vault-archive FILE` copies it outside the vault and
+  records the reason in a manifest. A dated daily log that mentions a file you are
+  deleting is a historical record; leave it alone.
 
 ### Where things go
 
@@ -92,6 +134,19 @@ vault-scan --dry-run             # print, write nothing
 
 Run it after a batch of writes, not after every single note.
 
+The other three tools are for the moments when the vault stops agreeing with itself:
+
+```bash
+audit-wikilinks [--verbose] [--unlinked]   # link health; run after any bulk edit
+vault-status-migrate --dry-run             # then without --dry-run: add standing:
+vault-archive PATH/TO/NOTE.md              # copy outside the vault before deleting
+```
+
+**The scheduled scan is the normal way this stays current — two passes, and the order
+is the point.** A morning pass before anything generates content, so whatever reads the
+index first gets a fresh one; an optional evening pass after the day's writers, so notes
+written today are indexed tonight rather than tomorrow.
+
 The vault may also have a scheduled scan (`install.sh --with-cron` writes one crontab
 line marked `# memory-kit`, daily at 07:15 unless `--cron-at` said otherwise). If
 the index looks stale, check whether that job is running before rebuilding by hand:
@@ -101,8 +156,9 @@ crontab -l
 tail ~/.local/state/memory-kit/vault-scan.log
 ```
 
-Do not add a second scheduled scan — re-running the installer replaces the entry
-rather than adding one, but a hand-written crontab line from somewhere else will not.
+Do not add a scheduled scan by hand — re-running the installer replaces its own
+entries rather than stacking them (both `# memory-kit` lines, morning and evening),
+but a hand-written crontab line from somewhere else will not.
 
 ## Boundaries — check these before writing
 

@@ -16,13 +16,20 @@ jobs:
       - name: Syntax check
         run: |
           bash -n install.sh
-          python3 -m py_compile bin/vault-scan.py
+          for f in bin/*.py extras/capture/*.py; do
+            [ -f "$f" ] || continue
+            python3 -m py_compile "$f"
+          done
+          for f in bin/*.sh extras/capture/*.sh; do
+            [ -f "$f" ] || continue
+            bash -n "$f"
+          done
 
       - name: Install into an isolated HOME
         run: |
           export HOME="$RUNNER_TEMP/fakehome"
           mkdir -p "$HOME"
-          chmod +x install.sh bin/vault-scan.py
+          chmod +x install.sh bin/*
           ./install.sh --owner "CI"
 
       - name: Assert the vault structure exists
@@ -31,7 +38,7 @@ jobs:
           for d in Inbox Daily Meetings Projects People Reference Memory Templates Archive; do
             [ -d "$V/$d" ] || { echo "missing folder: $d"; exit 1; }
           done
-          for f in README.md memory-index.md Memory/about-me.md Memory/work-context.md; do
+          for f in README.md memory-index.md Memory/about-me.md Memory/work-context.md Memory/canonical-facts.md; do
             [ -f "$V/$f" ] || { echo "missing file: $f"; exit 1; }
           done
           ls "$V/Templates"/*.md >/dev/null || { echo "no templates"; exit 1; }
@@ -43,6 +50,17 @@ jobs:
             || { echo "--owner did not substitute"; exit 1; }
           echo "owner substitution OK"
 
+      - name: Every tool in bin/ is installed and runnable
+        run: |
+          B="$RUNNER_TEMP/fakehome/.local/bin"
+          for t in vault-scan audit-wikilinks vault-status-migrate vault-archive; do
+            [ -x "$B/$t" ] || { echo "not installed or not executable: $t"; ls -l "$B"; exit 1; }
+          done
+          for t in vault-scan audit-wikilinks vault-status-migrate; do
+            "$B/$t" --help >/dev/null 2>&1 || { echo "$t --help failed"; exit 1; }
+          done
+          echo "tools OK"
+
       - name: Re-run must be idempotent and must not overwrite
         run: |
           export HOME="$RUNNER_TEMP/fakehome"
@@ -50,12 +68,18 @@ jobs:
           # write a note the installer must leave alone
           printf -- '---\ndate: 2020-01-01\ntype: daily\ntags: [daily]\n---\n\n# mine\n' > "$V/Daily/2020-01-01.md"
           echo "SENTINEL" >> "$V/Memory/about-me.md"
+          echo "CANON" >> "$V/Memory/canonical-facts.md"
           ./install.sh --vault "$V" --owner "CI" > "$RUNNER_TEMP/rerun.log" 2>&1
           grep -q "SENTINEL" "$V/Memory/about-me.md" || { echo "installer clobbered an existing note"; exit 1; }
+          grep -q "CANON" "$V/Memory/canonical-facts.md" || { echo "installer clobbered the canonical file"; exit 1; }
           [ -f "$V/Daily/2020-01-01.md" ] || { echo "installer deleted an existing note"; exit 1; }
           echo "idempotent OK"
 
-      - name: Scanner builds an index from real notes
+      # --- the scanner -----------------------------------------------------------
+      # The index is the whole reason the vault is findable, so these steps assert
+      # what it must CONVEY, not merely that a file was written.
+
+      - name: Scanner builds a meaning-carrying index
         run: |
           export HOME="$RUNNER_TEMP/fakehome"
           V="$HOME/vault"
@@ -64,6 +88,7 @@ jobs:
           date: 2026-01-01
           type: meeting
           tags: [meeting, ci]
+          summary: The vendor decision went to Westfield on cost.
           ---
 
           # Test meeting
@@ -72,12 +97,97 @@ jobs:
 
           - [ ] an action item
           EOF
+          cat > "$V/Projects/2026-01-02-nosummary.md" <<'EOF'
+          ---
+          date: 2026-01-02
+          type: project
+          tags: [project]
+          ---
+
+          This note asserts something without a summary field, so the scanner has to
+          derive a meaning line from the body rather than reporting it as empty.
+          EOF
+          cat > "$V/Daily/2026-01-03.md" <<'EOF'
+          ---
+          date: 2026-01-03
+          type: daily
+          tags: [daily]
+          ---
+
+          # Today
+
+          - [ ] a daily action
+          EOF
           "$HOME/.local/bin/vault-scan"
           I="$V/memory-index.md"
-          grep -q "an action item" "$I"      || { echo "action item not indexed"; exit 1; }
-          grep -q "Meetings/2026-01-01-test" "$I" || { echo "wikilink path not indexed"; exit 1; }
-          grep -q "ci" "$I"                  || { echo "tag not indexed"; exit 1; }
+          for want in "an action item" "Meetings/2026-01-01-test" \
+                      "The vendor decision went to Westfield" \
+                      "summary field, so the scanner has to" \
+                      "## Authority" "Needs attention" "Changed in the last 14 days" \
+                      "Knowledge by folder" "Generated logs" "Open action items"; do
+            grep -q "$want" "$I" || { echo "index is missing: $want"; echo; sed -n '1,40p' "$I"; exit 1; }
+          done
+          # a generated log is counted per folder, not listed as knowledge
+          grep -q 'Daily/`' "$I" || { echo "generated logs are not summarised per folder"; exit 1; }
+          grep -qE '^> \*\*[0-9]+ notes\*\* — [0-9]+ current · [0-9]+ generated' "$I" \
+            || { echo "no note count / standing breakdown"; exit 1; }
           echo "scanner OK"
+
+      - name: Generated logs are separated from knowledge
+        run: |
+          I="$RUNNER_TEMP/fakehome/vault/memory-index.md"
+          awk '/^## Knowledge by folder/,/^## Generated logs/' "$I" > "$RUNNER_TEMP/knowledge.txt"
+          if grep -q 'Daily/2026-01-03' "$RUNNER_TEMP/knowledge.txt"; then
+            echo "a generated log was listed as knowledge"; exit 1
+          fi
+          grep -q '2026-01-03' "$I" || { echo "the log vanished entirely instead of being counted"; exit 1; }
+          echo "log separation OK"
+
+      - name: A wikilink in the index targets the path, never the title
+        run: |
+          I="$RUNNER_TEMP/fakehome/vault/memory-index.md"
+          grep -q '\[\[Meetings/2026-01-01-test|' "$I" \
+            || { echo "wikilink is not the pipename form targeting the path"; exit 1; }
+          if grep -q '\[\[Test meeting\]\]' "$I"; then
+            echo "a title-targeted wikilink was emitted — it can never resolve"; exit 1
+          fi
+          echo "link targeting OK"
+
+      - name: A retracted term is raised, and clears when the assertion is removed
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          V="$HOME/vault"; I="$V/memory-index.md"
+          python3 - "$V" <<'PY'
+          import re, sys, pathlib
+          V = pathlib.Path(sys.argv[1])
+          can = V / "Memory/canonical-facts.md"
+          t = can.read_text()
+          t = re.sub(r"retracted_terms:\s*\[[^\]]*\]", 'retracted_terms: ["PLANTED"]', t, count=1)
+          can.write_text(t)
+          (V / "Reference/2026-01-04.md").write_text(
+              "---\ndate: 2026-01-04\ntype: reference\ntags: [reference]\n---\n\n"
+              "The PLANTED token is asserted here as if it were true.\n")
+          PY
+          "$HOME/.local/bin/vault-scan"
+          grep -q "PLANTED" "$I" || { echo "a retracted term was NOT raised in needs-attention"; sed -n '/Needs attention/,/^## /p' "$I"; exit 1; }
+          printf -- '---\ndate: 2026-01-04\ntype: reference\ntags: [reference]\n---\n\nNothing asserted here.\n' \
+            > "$V/Reference/2026-01-04.md"
+          "$HOME/.local/bin/vault-scan"
+          if grep -q "PLANTED" "$I"; then
+            echo "the retracted-term warning did not clear after the assertion was removed"; exit 1
+          fi
+          echo "retracted-term check fires and clears OK"
+
+      - name: A note with no derivable meaning line is reported, not silently empty
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          V="$HOME/vault"; I="$V/memory-index.md"
+          printf -- '---\ndate: 2026-01-05\ntype: reference\ntags: [reference]\n---\n\n' \
+            > "$V/Reference/2026-01-05-empty.md"
+          "$HOME/.local/bin/vault-scan"
+          grep -q "2026-01-05-empty" "$I" \
+            || { echo "an unsummarisable note disappeared from the index entirely"; exit 1; }
+          echo "missing-summary path OK"
 
       - name: A missing vault must fail loudly
         run: |
@@ -86,6 +196,73 @@ jobs:
             echo "scanner exited 0 on a missing vault"; exit 1
           fi
           echo "error path OK"
+
+      # --- the maintenance tools -------------------------------------------------
+
+      - name: audit-wikilinks resolves what Obsidian resolves, and nothing more
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          V="$HOME/vault"
+          cat > "$V/Reference/2026-01-06-links.md" <<'EOF'
+          ---
+          date: 2026-01-06
+          type: reference
+          tags: [reference]
+          aliases: ["A Title Style Alias"]
+          ---
+
+          # Links
+
+          Resolves by path: [[Meetings/2026-01-01-test|the test meeting]]
+          Resolves by alias: [[A Title Style Alias]]
+          Dangles, because a title is not a filename: [[Test meeting]]
+          A code span is not a link: `[[Code Span Note]]`
+          EOF
+          out="$("$HOME/.local/bin/audit-wikilinks" 2>&1)"; rc=$?
+          echo "$out"
+          [ "$rc" -eq 0 ] || { echo "audit-wikilinks exited $rc"; exit 1; }
+          echo "$out" | grep -q "Test meeting" || { echo "a title-style dangling link was not reported"; exit 1; }
+          if echo "$out" | grep -q "Code Span Note"; then
+            echo "a link inside a code span was counted"; exit 1
+          fi
+          echo "link audit OK"
+
+      - name: "the standing migration is dry by default and never rewrites the status prose"
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          V="$HOME/vault"
+          printf -- '---\ndate: 2026-01-07\ntype: reference\ntags: [reference]\nstatus: "RECOMMENDATION — for group conscience, not adopted"\n---\n\nBody.\n' \
+            > "$V/Reference/2026-01-07-status.md"
+          before="$(find "$V" -name '*.md' -exec md5sum {} + | sort | md5sum)"
+          "$HOME/.local/bin/vault-status-migrate" --dry-run >/dev/null
+          after="$(find "$V" -name '*.md' -exec md5sum {} + | sort | md5sum)"
+          [ "$before" = "$after" ] || { echo "a dry run modified the vault"; exit 1; }
+          "$HOME/.local/bin/vault-status-migrate" >/dev/null
+          grep -q '^standing:' "$V/Reference/2026-01-07-status.md" \
+            || { echo "standing: was not added"; exit 1; }
+          grep -q 'RECOMMENDATION' "$V/Reference/2026-01-07-status.md" \
+            || { echo "the free-text status prose was destroyed"; exit 1; }
+          echo "standing migration OK"
+
+      - name: vault-archive keeps a copy outside the vault, and refuses inside it
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          V="$HOME/vault"
+          echo "PAGES" > "$V/Reference/2026-01-08-doomed.md"
+          MEMORY_KIT_ARCHIVE="$RUNNER_TEMP/archive" \
+            "$HOME/.local/bin/vault-archive" "$V/Reference/2026-01-08-doomed.md" >/dev/null
+          found="$(find "$RUNNER_TEMP/archive" -name '*doomed*' -print -quit)"
+          [ -n "$found" ] || { echo "the file was not archived"; exit 1; }
+          grep -q "PAGES" "$found" || { echo "the archived copy is empty"; exit 1; }
+          grep -rqi "2026-01-08-doomed" "$RUNNER_TEMP/archive" \
+            || { echo "no MANIFEST entry naming the original path"; exit 1; }
+          [ -f "$V/Reference/2026-01-08-doomed.md" ] || { echo "the source was deleted"; exit 1; }
+          # an archive directory inside the vault is re-indexed by the next scan
+          if MEMORY_KIT_ARCHIVE="$V/Reference/archive" \
+               "$HOME/.local/bin/vault-archive" "$V/Reference/2026-01-08-doomed.md" >/dev/null 2>&1; then
+            echo "archiving into the vault was allowed"; exit 1
+          fi
+          echo "archive OK"
 
       # --- optional cron install -------------------------------------------------
       # crontab(1) is not guaranteed on a runner, so these steps put a shim on PATH
@@ -126,6 +303,31 @@ jobs:
             || { echo "installer clobbered a foreign crontab entry"; exit 1; }
           echo "cron install OK"
 
+      - name: The evening scan is opt-in, replaces rather than stacks, and can be removed
+        run: |
+          export HOME="$RUNNER_TEMP/fakehome"
+          PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron >/dev/null
+          n=$(grep -c 'memory-kit' "$FAKE_CRONTAB")
+          [ "$n" -eq 1 ] || { echo "the default install should schedule one scan, found $n"; exit 1; }
+          PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" \
+            --with-cron --with-evening-scan >/dev/null
+          n=$(grep -c 'memory-kit' "$FAKE_CRONTAB")
+          [ "$n" -eq 2 ] || { echo "expected 2 kit entries with --with-evening-scan, found $n"; exit 1; }
+          grep -q '^15 23 \* \* \*' "$FAKE_CRONTAB" || { echo "the evening scan is not at 23:15"; exit 1; }
+          PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" \
+            --with-cron --with-evening-scan --evening-at 22:30 >/dev/null
+          n=$(grep -c 'memory-kit' "$FAKE_CRONTAB")
+          [ "$n" -eq 2 ] || { echo "re-running duplicated entries ($n)"; exit 1; }
+          grep -q '^30 22 \* \* \*' "$FAKE_CRONTAB" || { echo "--evening-at did not take effect"; exit 1; }
+          if grep -q '^15 23 \* \* \*' "$FAKE_CRONTAB"; then
+            echo "the old evening entry was left behind"; exit 1
+          fi
+          # dropping the flag must remove the second entry, not orphan it
+          PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --owner "CI" --with-cron >/dev/null
+          n=$(grep -c 'memory-kit' "$FAKE_CRONTAB")
+          [ "$n" -eq 1 ] || { echo "dropping --with-evening-scan left $n entries"; exit 1; }
+          echo "evening scan OK"
+
       - name: Re-running --with-cron must not duplicate, and must honour --cron-at
         run: |
           export HOME="$RUNNER_TEMP/fakehome"
@@ -148,14 +350,20 @@ jobs:
             || { echo "a dry run wrote to the crontab"; exit 1; }
           echo "dry-run OK"
 
-      - name: A bad --cron-at must be rejected
+      - name: A bad time must be rejected, and a time flag needs its scan flag
         run: |
           export HOME="$RUNNER_TEMP/fakehome"
           for t in "7:15" "25:00" "07:70" "abc"; do
             if PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --with-cron --cron-at "$t" >/dev/null 2>&1; then
-              echo "accepted a bad time: $t"; exit 1
+              echo "accepted a bad --cron-at: $t"; exit 1
+            fi
+            if PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --with-evening-scan --evening-at "$t" >/dev/null 2>&1; then
+              echo "accepted a bad --evening-at: $t"; exit 1
             fi
           done
+          if PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --evening-at 23:15 >/dev/null 2>&1; then
+            echo "--evening-at was accepted without --with-evening-scan"; exit 1
+          fi
           PATH="$SHIM:$PATH" ./install.sh --vault "$HOME/vault" --with-cron --cron-at 07:15 >/dev/null 2>&1 \
             || { echo "rejected a valid time: 07:15"; exit 1; }
           echo "cron time validation OK"
@@ -164,7 +372,7 @@ jobs:
         run: |
           export HOME="$RUNNER_TEMP/fakehome"
           # take the command field (everything after the five schedule fields)
-          cmd=$(grep 'memory-kit' "$FAKE_CRONTAB" | sed 's/^\([^ ]* \)\{5\}//')
+          cmd=$(grep 'memory-kit' "$FAKE_CRONTAB" | head -1 | sed 's/^\([^ ]* \)\{5\}//')
           [ -n "$cmd" ] || { echo "could not read a command out of the crontab entry"; exit 1; }
           rm -f "$HOME/.local/state/memory-kit/vault-scan.log"
           # cron runs the command via /bin/sh with a bare PATH and HOME set
@@ -189,12 +397,13 @@ jobs:
           done
           [ -e "$BIN/crontab" ] && { echo "the minimal PATH still has crontab"; exit 1; }
           env -i HOME="$H" PATH="$BIN" bash ./install.sh \
-            --vault "$H/vault" --owner "CI" --with-cron > "$RUNNER_TEMP/nocron.log" 2>&1 \
+            --vault "$H/vault" --owner "CI" --with-cron --with-evening-scan > "$RUNNER_TEMP/nocron.log" 2>&1 \
             || { echo "--with-cron failed on a machine without crontab"; exit 1; }
           grep -q "no crontab command" "$RUNNER_TEMP/nocron.log" \
             || { echo "degradation was not explained"; cat "$RUNNER_TEMP/nocron.log"; exit 1; }
-          grep -q "vault-scan" "$RUNNER_TEMP/nocron.log" \
-            || { echo "the manual crontab line was not printed"; exit 1; }
+          # BOTH lines must be printed, or the user silently loses the evening scan
+          n=$(grep -c "vault-scan" "$RUNNER_TEMP/nocron.log")
+          [ "$n" -ge 2 ] || { echo "only $n crontab line(s) printed; the evening scan was lost"; exit 1; }
           [ -f "$H/vault/memory-index.md" ] || { echo "the vault was not created"; exit 1; }
           echo "degradation OK"
 
@@ -257,7 +466,8 @@ jobs:
 
       - name: No personal paths baked into the kit
         run: |
-          if grep -rn --exclude-dir=.git -E '/home/[a-z]+/|/Users/[a-z]+/' . ; then
+          if grep -rn --exclude-dir=.git --exclude-dir=__pycache__ \
+               -E '/home/[a-z]+/|/Users/[a-z]+/' . ; then
             echo "a hardcoded home path leaked into the kit"; exit 1
           fi
           echo "no hardcoded paths OK"

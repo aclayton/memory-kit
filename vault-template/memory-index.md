@@ -2,53 +2,40 @@
 date: {{DATE}}
 type: system
 tags: [index, system, memory]
+standing: generated
 ---
 
 # Memory Index
 
-> Auto-maintained. Do not edit by hand — run `vault-scan` instead.
+> Auto-maintained by the scanner. Do not edit by hand — run `vault-scan` instead.
+> **N notes** — a current · b generated · c superseded · d historical
 
-## Recent Notes (Last 7 Days)
+## Authority
 
-_No recent notes_
+[[Memory/canonical-facts|Canonical facts]] holds the authoritative value for every
+named fact. **When a note disagrees with it, the canonical file wins** — and the
+disagreement is a bug to fix, not an opinion to weigh.
 
-## Tags Index
+## ⚠ Needs attention
 
-_No tags yet_
+- Nothing. Every note has a standing, no retracted term is live, and no superseded note is cited.
 
-## Open Action Items
+## Changed in the last 14 days
 
-_No open action items_
+_No notes yet. Run `vault-scan`._
 
-## Notes by Folder
+## Knowledge by folder
 
-### Inbox
+_No notes yet. Run `vault-scan`._
 
-_No notes_
+## Generated logs (0 — excluded from knowledge above)
 
-### Daily
+_No logs yet. Run `vault-scan`._
 
-_No notes_
+## Open action items
 
-### Meetings
-
-_No notes_
-
-### Projects
-
-_No notes_
-
-### People
-
-_No notes_
-
-### Reference
-
-_No notes_
-
-### Memory
-
-_No notes_
+_No open items yet. Run `vault-scan`._
 
 ---
+
 _Not yet scanned. Run `vault-scan`._
