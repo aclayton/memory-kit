@@ -124,7 +124,8 @@ jobs:
                       "The vendor decision went to Westfield" \
                       "summary field, so the scanner has to" \
                       "## Authority" "Needs attention" "Changed in the last 14 days" \
-                      "Knowledge by folder" "Generated logs" "Open action items"; do
+                      "Knowledge by folder" "Generated logs" "Open action items" \
+                      "Auto-maintained by vault-scan"; do
             grep -q "$want" "$I" || { echo "index is missing: $want"; echo; sed -n '1,40p' "$I"; exit 1; }
           done
           # a generated log is counted per folder, not listed as knowledge

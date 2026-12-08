@@ -361,6 +361,7 @@ def build_index(notes: list, vault: Path, generated_dirs: set,
         "",
         "# Memory Index",
         "",
+        "> Auto-maintained by vault-scan — do not edit by hand.",
         f"> **{len(notes)} notes** — {by_standing.get('current', 0)} current · "
         f"{by_standing.get('generated', 0)} generated · "
         f"{by_standing.get('superseded', 0)} superseded · "
