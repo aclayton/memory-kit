@@ -143,6 +143,40 @@ jobs:
           grep -q '2026-01-03' "$I" || { echo "the log vanished entirely instead of being counted"; exit 1; }
           echo "log separation OK"
 
+      - name: A pattern splits one folder into knowledge and logs
+        run: |
+          # The case that motivated this: a folder holding many generated logs AND
+          # one real note, where folder granularity cannot express the split. Uses a
+          # separate vault so it cannot disturb the steps above.
+          V="$RUNNER_TEMP/mixed-vault"
+          mkdir -p "$V/Magick" "$V/Notes"
+          cat > "$V/.memory-kit.conf" <<'EOF'
+          generated-pattern: Magick/magick-planetary-working-*.md
+          EOF
+          printf -- '---\ndate: 2026-02-01\ntype: magick\ntags: [magick]\n---\n\n# Working\n\nGenerated ritual text.\n' > "$V/Magick/magick-planetary-working-2026-02-01.md"
+          printf -- '---\ndate: 2026-02-02\ntype: magick\ntags: [magick]\n---\n\n# Meditation plan\n\nA real note that must stay visible as knowledge.\n' > "$V/Magick/magick-meditation-plan.md"
+          printf -- '---\ndate: 2026-02-04\ntype: magick\ntags: [magick]\nstanding: current\n---\n\n# Deliberately current\n\nMatches the pattern but declares its standing, which must win.\n' > "$V/Magick/magick-planetary-working-2026-02-04.md"
+          printf -- '---\ndate: 2026-02-03\ntype: daily\ntags: [daily]\n---\n\n# Unclassified\n\nIn Notes/, matches no rule.\n' > "$V/Notes/2026-02-03.md"
+          "$HOME/.local/bin/vault-scan" --vault "$V" >/dev/null
+          I="$V/memory-index.md"
+          awk '/^## Knowledge by folder/,/^## Generated logs/' "$I" > "$RUNNER_TEMP/mixed-knowledge.txt"
+
+          grep -q "magick-meditation-plan" "$RUNNER_TEMP/mixed-knowledge.txt" \
+            || { echo "the real note in the mixed folder was hidden from knowledge"; exit 1; }
+          if grep -q "magick-planetary-working-2026-02-01" "$RUNNER_TEMP/mixed-knowledge.txt"; then
+            echo "the pattern-matched log was filed as knowledge"; exit 1
+          fi
+          grep -q '`Magick/` — 1 file' "$I" \
+            || { echo "the pattern-matched note was not counted as a log"; exit 1; }
+          # declaring rules must silence the built-in folder defaults (Inbox, Daily, ...)
+          if grep -q '`Notes/`' "$I"; then
+            echo "a built-in folder default still applied — Notes/ was counted as generated"; exit 1
+          fi
+          # declared standing must beat the pattern
+          grep -q "magick-planetary-working-2026-02-04" "$RUNNER_TEMP/mixed-knowledge.txt" \
+            || { echo "an explicit standing: current lost to the pattern"; exit 1; }
+          echo "pattern classification OK"
+
       - name: A wikilink in the index targets the path, never the title
         run: |
           I="$RUNNER_TEMP/fakehome/vault/memory-index.md"

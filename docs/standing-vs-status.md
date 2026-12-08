@@ -47,6 +47,47 @@ The scanner still writes `standing: generated` into the index for generated
 notes so the reader can tell at a glance. It does not modify the note's
 frontmatter — the note itself stays as its writer left it.
 
+## Splitting one folder: `generated-pattern` and `.memory-kit.conf`
+
+Folder-level classification breaks down the moment one folder holds both kinds of
+note. A real vault had a `Magick/` folder with **85 generated daily workings and one
+genuine note** in it. Calling the folder `generated` hides the real note; calling it
+knowledge files 85 logs as knowledge. Neither is acceptable, and no folder rule can
+express the difference.
+
+So classification is by **path pattern** as well as by folder:
+
+```bash
+vault-scan --generated-pattern 'Magick/magick-planetary-working-*.md' \
+           --generated-pattern 'Daily/*-session-checkpoint.md'
+```
+
+`*` matches within one path segment and does not cross `/`, so a pattern cannot
+accidentally swallow a nested note. Anything matching is a log: counted per folder,
+excluded from the knowledge sections.
+
+**Put the rules in the vault instead of in every command.** A `.memory-kit.conf` at the
+vault root holds them, which means they travel with the vault, are version-controlled
+with it, and keep cron lines short:
+
+```
+# .memory-kit.conf
+generated-pattern: Daily/*-session-checkpoint.md
+generated-pattern: Magick/magick-planetary-working-*.md
+generated-dir: Journal
+```
+
+Two rules make the result predictable:
+
+- **Declaring rules silences the built-in defaults.** The generic `Daily, Inbox, Logs,
+  Journal` folder list applies only when the vault and the command line are both silent.
+  Otherwise you would be fighting rules you cannot see — and `Inbox` in particular means
+  *unfiled*, not *generated*, so silently classifying it is wrong for most vaults.
+- **An explicit `standing:` in a note's frontmatter still wins** over any pattern. A
+  generated-looking filename that a human has marked `current` stays knowledge.
+
+Order of resolution: declared frontmatter → path pattern → folder → `current`.
+
 ## Before claiming a field name is free
 
 Run this against the vault before choosing a field name:

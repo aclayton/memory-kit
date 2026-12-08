@@ -76,6 +76,51 @@ def unquote(s: str) -> str:
     return s.strip().strip('"').strip("'")
 
 
+def load_vault_config(vault: Path) -> dict:
+    """Read `<vault>/.memory-kit.conf` — vault-local classification rules.
+
+    Lives in the vault on purpose: the rules describe *that vault's* conventions,
+    so they belong with it, travel with it, and are reviewable in its history.
+    Without this, a vault that mixes knowledge and logs inside one folder has to
+    repeat a long flag list in every cron line.
+
+    Format: `key: value` or `key = value`, one per line, `#` starts a comment.
+    Recognised keys (both repeatable): `generated-dir`, `generated-pattern`.
+    """
+    cfg = {"generated_dirs": [], "generated_patterns": []}
+    path = vault / ".memory-kit.conf"
+    if not path.is_file():
+        return cfg
+    for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or (":" not in line and "=" not in line):
+            continue
+        key, _, value = line.partition(":") if ":" in line else line.partition("=")
+        key, value = key.strip().lower(), value.strip()
+        if not value:
+            continue
+        if key in ("generated-dir", "generated_dir"):
+            cfg["generated_dirs"].append(value)
+        elif key in ("generated-pattern", "generated_pattern"):
+            cfg["generated_patterns"].append(value)
+    return cfg
+
+
+def glob_match(rel: str, pattern: str) -> bool:
+    """Shell-style glob against the vault-relative path.
+
+    `*` matches within one path segment and does NOT cross `/`, so
+    `Daily/*-session-checkpoint.md` cannot accidentally swallow a nested note.
+    Patterns are matched against the path, never the title — a title is not a
+    filename, the same reason links target paths.
+    """
+    rx = "^" + "".join(
+        "[^/]*" if ch == "*" else "[^/]" if ch == "?" else re.escape(ch)
+        for ch in pattern
+    ) + "$"
+    return re.match(rx, rel) is not None
+
+
 def parse_frontmatter(text: str) -> tuple[dict, str]:
     """Return (frontmatter dict, body after frontmatter). Handles YAML-like lists."""
     m = re.match(r"^---\n(.*?)\n---", text, re.DOTALL)
@@ -152,14 +197,24 @@ def derive_summary(body: str, fm: dict) -> str:
 
 # ── standing ─────────────────────────────────────────────────────────────────
 
-def effective_standing(rel: str, declared: str, generated_dirs: set) -> str:
-    """Explicit frontmatter wins; infer from folder; default to current.
+def effective_standing(rel: str, declared: str, generated_dirs: set,
+                       generated_patterns: tuple = ()) -> str:
+    """Explicit frontmatter wins; then a path pattern; then the folder; else current.
 
     Inference-on-read means cron-written notes (which never declare standing)
     are classified correctly without a separate migration step.
+
+    Order matters: a PATTERN beats the folder, because a vault that mixes
+    knowledge and logs inside one folder cannot express that split with folder
+    granularity at all. Classifying `Magick/` as generated would hide the one
+    real note in it; classifying it as knowledge would file 85 logs as
+    knowledge. Only a per-path rule gets both right.
     """
     if declared:
         return declared
+    for pat in generated_patterns:
+        if glob_match(rel, pat):
+            return "generated"
     folder = rel.split("/")[0] if "/" in rel else "root"
     if folder in generated_dirs:
         return "generated"
@@ -223,7 +278,8 @@ def check_superseded_linked(notes: list) -> list:
 
 # ── scan ─────────────────────────────────────────────────────────────────────
 
-def scan(vault: Path, generated_dirs: set) -> tuple[list, float]:
+def scan(vault: Path, generated_dirs: set,
+         generated_patterns: tuple = ()) -> tuple[list, float]:
     """Walk the vault, build note dicts.  Returns (notes, max_mtime)."""
     notes = []
     max_mtime = 0.0
@@ -264,7 +320,7 @@ def scan(vault: Path, generated_dirs: set) -> tuple[list, float]:
                 "type": unquote(fm.get("type", "")),
                 "tags": as_list(fm.get("tags", "")),
                 "standing": effective_standing(rel, unquote(fm.get("standing", "")),
-                                               generated_dirs),
+                                               generated_dirs, generated_patterns),
                 "superseded_by": unquote(fm.get("superseded_by", "")),
                 "summary": derive_summary(body, fm),
                 "actions": re.findall(r"-\s*\[\s*\]\s+(.+)", body),
@@ -443,7 +499,14 @@ def main() -> int:
         "--generated-dir", action="append", dest="generated_dirs",
         default=None, metavar="NAME",
         help="folder treated as generated logs "
-             "(repeatable; default: Daily, Inbox, Logs, Journal)",
+             "(repeatable; replaces the built-in default list)",
+    )
+    ap.add_argument(
+        "--generated-pattern", action="append", dest="generated_patterns",
+        default=None, metavar="GLOB",
+        help="vault-relative PATH pattern treated as a generated log "
+             "(repeatable; e.g. 'Daily/*-session-checkpoint.md'). Use this when "
+             "one folder holds both logs and knowledge. `*` does not cross '/'",
     )
     args = ap.parse_args()
 
@@ -456,12 +519,26 @@ def main() -> int:
         )
         return 1
 
-    generated_dirs = (
-        set(args.generated_dirs) if args.generated_dirs
-        else DEFAULT_GENERATED_DIRS
-    )
+    # Vault-local rules, then flags on top.
+    #   dirs     — an explicit list REPLACES the built-in defaults. A vault whose
+    #              config file declares any generated rule gets NO hidden defaults
+    #              at all: declaring your conventions should silence the generic
+    #              ones, or you end up fighting rules you cannot see.
+    #   patterns — additive, since a pattern is the only way to split one folder.
+    cfg = load_vault_config(vault)
+    cfg_declares_rules = bool(cfg["generated_dirs"] or cfg["generated_patterns"])
+    if args.generated_dirs:
+        generated_dirs = set(args.generated_dirs)
+    elif cfg["generated_dirs"]:
+        generated_dirs = set(cfg["generated_dirs"])
+    elif cfg_declares_rules:
+        generated_dirs = set()
+    else:
+        generated_dirs = set(DEFAULT_GENERATED_DIRS)
+    generated_patterns = tuple(cfg["generated_patterns"] +
+                               (args.generated_patterns or []))
 
-    notes, max_mtime = scan(vault, generated_dirs)
+    notes, max_mtime = scan(vault, generated_dirs, generated_patterns)
     index = build_index(notes, vault, generated_dirs, max_mtime)
     target = vault / INDEX_NAME
 
