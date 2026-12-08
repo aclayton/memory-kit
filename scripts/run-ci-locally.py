@@ -44,13 +44,21 @@ def main() -> int:
     tmp = tempfile.mkdtemp(prefix="memory-kit-ci-")
     fake_home = os.path.join(tmp, "fakehome")
     os.makedirs(fake_home, exist_ok=True)
+    # $HOME for the steps is deliberately NOT fakehome. GitHub does not carry an
+    # `export HOME=...` from one step into the next, so a step that forgets to set
+    # it runs against the runner's real home and dies on a missing tool. Pointing
+    # this at an empty sandbox reproduces that faithfully — while still keeping the
+    # developer's real home untouched — instead of silently papering over it with a
+    # global export. It caught exactly that bug on the first real run.
+    runner_home = os.path.join(tmp, "runner-home")
+    os.makedirs(runner_home, exist_ok=True)
     github_env = os.path.join(tmp, "github_env")
     open(github_env, "w").close()
 
     env = dict(os.environ)
     env.update({
         "RUNNER_TEMP": tmp,
-        "HOME": fake_home,
+        "HOME": runner_home,
         "GITHUB_ENV": github_env,
         "GITHUB_ACTIONS": "true",
         "CI": "true",

@@ -145,6 +145,7 @@ jobs:
 
       - name: A pattern splits one folder into knowledge and logs
         run: |
+          export HOME="$RUNNER_TEMP/fakehome"   # the tools live in this HOME's .local/bin
           # The case that motivated this: a folder holding many generated logs AND
           # one real note, where folder granularity cannot express the split. Uses a
           # separate vault so it cannot disturb the steps above.
